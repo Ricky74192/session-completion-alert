@@ -39,6 +39,7 @@ public static class DshAlertNative {
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int index);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int index, int value);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
   public static IntPtr FindMainWindow(int processId) {
@@ -189,6 +190,10 @@ $script:popupTitle = ''
 $script:popupBody = ''
 $script:popupHint = 'Session completed'
 $script:popupBackdrop = $null
+$script:captureExcluded = $false
+$script:popupX = 0
+$script:popupY = 0
+$script:backdropRefreshes = 0
 
 function Write-Log([string]$message) {
   try {
@@ -208,6 +213,8 @@ function Write-Status {
       windowVisible = [bool]$script:windowVisible
       windowFound = ($script:mainHwnd -ne [IntPtr]::Zero)
       overlayVisible = [bool]$script:overlayVisible
+      captureExcluded = [bool]$script:captureExcluded
+      backdropRefreshes = [int]$script:backdropRefreshes
       count = [int]$script:count
       helperPid = $PID
       updatedAt = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
@@ -390,6 +397,8 @@ $popupForm.Add_Paint({
 })
 $popupForm.Add_Click({
   Open-MainWindow
+  $popupTimer.Stop()
+  $backdropTimer.Stop()
   $popupForm.Hide()
   $script:popupVisible = $false
   if ($script:popupBackdrop -ne $null) {
@@ -400,11 +409,13 @@ $popupForm.Add_Click({
 $popupForm.Show()
 $popupForm.Hide()
 Set-NoActivate $popupForm
+$script:captureExcluded = [DshAlertNative]::SetWindowDisplayAffinity($popupForm.Handle, 0x00000011)
 
 $popupTimer = New-Object System.Windows.Forms.Timer
 $popupTimer.Interval = 6000
 $popupTimer.Add_Tick({
   $popupTimer.Stop()
+  $backdropTimer.Stop()
   $popupForm.Hide()
   $script:popupVisible = $false
   if ($script:popupBackdrop -ne $null) {
@@ -412,6 +423,23 @@ $popupTimer.Add_Tick({
     $script:popupBackdrop = $null
   }
   Show-NextPopup
+})
+
+$backdropTimer = New-Object System.Windows.Forms.Timer
+$backdropTimer.Interval = 140
+$backdropTimer.Add_Tick({
+  if (-not $script:popupVisible -or -not $script:captureExcluded) {
+    $backdropTimer.Stop()
+    return
+  }
+  $nextBackdrop = Get-PopupBackdrop $script:popupX $script:popupY $script:popupWidth $script:popupHeight
+  if ($nextBackdrop -ne $null) {
+    $oldBackdrop = $script:popupBackdrop
+    $script:popupBackdrop = $nextBackdrop
+    $script:backdropRefreshes += 1
+    $popupForm.Invalidate()
+    if ($oldBackdrop -ne $null) { $oldBackdrop.Dispose() }
+  }
 })
 
 function Show-NextPopup {
@@ -424,6 +452,8 @@ function Show-NextPopup {
   $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $x = $area.Right - $popupForm.Width - [int](18 * $script:scale)
   $y = $area.Bottom - $popupForm.Height - [int](18 * $script:scale)
+  $script:popupX = $x
+  $script:popupY = $y
   $popupForm.Location = New-Object System.Drawing.Point($x, $y)
   Set-RoundedRegion $popupForm ([int](12 * $script:scale))
   if ($script:popupBackdrop -ne $null) {
@@ -437,6 +467,7 @@ function Show-NextPopup {
   [void][DshAlertNative]::SetWindowPos($popupForm.Handle, [IntPtr](-1), $x, $y, $popupForm.Width, $popupForm.Height, 0x0010)
   $script:popupVisible = $true
   $popupTimer.Start()
+  if ($script:captureExcluded) { $backdropTimer.Start() }
 }
 
 # ---------- state pump ----------
