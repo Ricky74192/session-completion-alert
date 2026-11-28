@@ -380,8 +380,6 @@ $popupForm.Add_Paint({
   }
   $border = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(125, 255, 255, 255)), ([float](1.1 * $script:scale))
   $graphics.DrawPath($border, $path)
-  $accent = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(214, 40, 40))
-  $graphics.FillRectangle($accent, [int](16 * $script:scale), [int](22 * $script:scale), [int](4 * $script:scale), [int](60 * $script:scale))
   $smallFont = New-Object System.Drawing.Font('Microsoft YaHei UI', [float](9 * $script:scale), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
   $titleFont = New-Object System.Drawing.Font('Microsoft YaHei UI', [float](13 * $script:scale), [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
   $hintFont = New-Object System.Drawing.Font('Microsoft YaHei UI', [float](9 * $script:scale), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
@@ -409,7 +407,9 @@ $popupForm.Add_Click({
 $popupForm.Show()
 $popupForm.Hide()
 Set-NoActivate $popupForm
-$script:captureExcluded = [DshAlertNative]::SetWindowDisplayAffinity($popupForm.Handle, 0x00000011)
+if ($env:DSH_ALERT_CAPTURE_EXCLUDE -ne '0') {
+  $script:captureExcluded = [DshAlertNative]::SetWindowDisplayAffinity($popupForm.Handle, 0x00000011)
+}
 
 $popupTimer = New-Object System.Windows.Forms.Timer
 $popupTimer.Interval = 6000
