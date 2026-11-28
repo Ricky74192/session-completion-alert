@@ -167,6 +167,18 @@ public static class DshBlur {
     result.UnlockBits(targetData);
     return result;
   }
+
+  public static Bitmap CreateNoise(int size, int alpha) {
+    Random random = new Random(20261128);
+    Bitmap noise = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+    for (int y = 0; y < size; y++) {
+      for (int x = 0; x < size; x++) {
+        int value = random.Next(0, alpha + 1);
+        noise.SetPixel(x, y, Color.FromArgb(value, 255, 255, 255));
+      }
+    }
+    return noise;
+  }
 }
 "@ -ReferencedAssemblies System.Drawing
 
@@ -335,7 +347,7 @@ function Get-PopupBackdrop([int]$x, [int]$y, [int]$width, [int]$height) {
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     $graphics.CopyFromScreen($x, $y, 0, 0, [System.Drawing.Size]::new($width, $height))
     $graphics.Dispose()
-    $blurred = [DshBlur]::Blur($bitmap, [int](8 * $script:scale))
+    $blurred = [DshBlur]::Blur($bitmap, [int](12 * $script:scale))
     $bitmap.Dispose()
     return $blurred
   } catch {
@@ -356,13 +368,20 @@ $script:popupWidth = [int](420 * $script:scale)
 $script:popupHeight = [int](104 * $script:scale)
 $popupForm.Size = New-Object System.Drawing.Size($script:popupWidth, $script:popupHeight)
 $popupForm.Location = New-Object System.Drawing.Point(-3000, -3000)
+try {
+  $doubleBuffered = [System.Windows.Forms.Control].GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'Instance,NonPublic')
+  $doubleBuffered.SetValue($popupForm, $true)
+} catch { }
+$script:noiseBitmap = [DshBlur]::CreateNoise(96, 9)
+$script:noiseBrush = New-Object System.Drawing.TextureBrush($script:noiseBitmap)
+$script:noiseBrush.WrapMode = [System.Drawing.Drawing2D.WrapMode]::TileFlipXY
 $popupForm.Add_Paint({
   param($sender, $eventArgs)
   try {
   $graphics = $eventArgs.Graphics
   $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
   $rect = [System.Drawing.Rectangle]::new(0, 0, ($script:popupWidth - 1), ($script:popupHeight - 1))
-  $radius = [int](12 * $script:scale)
+  $radius = [int](14 * $script:scale)
   $path = New-Object System.Drawing.Drawing2D.GraphicsPath
   $diameter = $radius * 2
   $path.AddArc($rect.X, $rect.Y, $diameter, $diameter, 180, 90)
@@ -372,14 +391,23 @@ $popupForm.Add_Paint({
   $path.CloseFigure()
   if ($script:popupBackdrop -ne $null) {
     $graphics.DrawImage($script:popupBackdrop, 0, 0, $script:popupWidth, $script:popupHeight)
-    $tint = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(142, 18, 19, 23))
+    $tintRect = [System.Drawing.Rectangle]::new(0, 0, $script:popupWidth, $script:popupHeight)
+    $tint = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
+      $tintRect,
+      [System.Drawing.Color]::FromArgb(150, 22, 23, 27),
+      [System.Drawing.Color]::FromArgb(120, 10, 11, 14),
+      [float]90
+    )
     $graphics.FillPath($tint, $path)
+    $graphics.FillPath($script:noiseBrush, $path)
   } else {
     $background = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(244, 32, 33, 36))
     $graphics.FillPath($background, $path)
   }
-  $border = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(125, 255, 255, 255)), ([float](1.1 * $script:scale))
+  $border = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(145, 255, 255, 255)), ([float](1.2 * $script:scale))
   $graphics.DrawPath($border, $path)
+  $highlight = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(65, 255, 255, 255)), ([float](1.0 * $script:scale))
+  $graphics.DrawLine($highlight, [float]$radius, [float](1.2 * $script:scale), [float]($script:popupWidth - $radius), [float](1.2 * $script:scale))
   $smallFont = New-Object System.Drawing.Font('Microsoft YaHei UI', [float](9 * $script:scale), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
   $titleFont = New-Object System.Drawing.Font('Microsoft YaHei UI', [float](13 * $script:scale), [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
   $hintFont = New-Object System.Drawing.Font('Microsoft YaHei UI', [float](9 * $script:scale), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
