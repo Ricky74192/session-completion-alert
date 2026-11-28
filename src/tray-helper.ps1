@@ -16,6 +16,8 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @"
 using System;
 using System.Text;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 public static class DshAlertNative {
@@ -97,7 +99,75 @@ public static class DshTaskbarOverlay {
     return taskbar.SetOverlayIcon(hwnd, icon, description);
   }
 }
-"@
+
+public static class DshBlur {
+  public static Bitmap Blur(Bitmap source, int radius) {
+    int width = source.Width;
+    int height = source.Height;
+    if (radius < 1) radius = 1;
+    int window = radius * 2 + 1;
+    Bitmap result = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+    BitmapData sourceData = source.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+    BitmapData targetData = result.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+    int stride = sourceData.Stride;
+    byte[] input = new byte[stride * height];
+    byte[] horizontal = new byte[stride * height];
+    byte[] output = new byte[stride * height];
+    Marshal.Copy(sourceData.Scan0, input, 0, input.Length);
+    for (int y = 0; y < height; y++) {
+      int row = y * stride;
+      int blue = 0, green = 0, red = 0, alpha = 0;
+      for (int k = -radius; k <= radius; k++) {
+        int xx = Math.Min(width - 1, Math.Max(0, k));
+        int index = row + xx * 4;
+        blue += input[index]; green += input[index + 1]; red += input[index + 2]; alpha += input[index + 3];
+      }
+      for (int x = 0; x < width; x++) {
+        int index = row + x * 4;
+        horizontal[index] = (byte)(blue / window);
+        horizontal[index + 1] = (byte)(green / window);
+        horizontal[index + 2] = (byte)(red / window);
+        horizontal[index + 3] = (byte)(alpha / window);
+        int removeX = Math.Min(width - 1, Math.Max(0, x - radius));
+        int addX = Math.Min(width - 1, Math.Max(0, x + radius + 1));
+        int removeIndex = row + removeX * 4;
+        int addIndex = row + addX * 4;
+        blue += input[addIndex] - input[removeIndex];
+        green += input[addIndex + 1] - input[removeIndex + 1];
+        red += input[addIndex + 2] - input[removeIndex + 2];
+        alpha += input[addIndex + 3] - input[removeIndex + 3];
+      }
+    }
+    for (int x = 0; x < width; x++) {
+      int blue = 0, green = 0, red = 0, alpha = 0;
+      for (int k = -radius; k <= radius; k++) {
+        int yy = Math.Min(height - 1, Math.Max(0, k));
+        int index = yy * stride + x * 4;
+        blue += horizontal[index]; green += horizontal[index + 1]; red += horizontal[index + 2]; alpha += horizontal[index + 3];
+      }
+      for (int y = 0; y < height; y++) {
+        int index = y * stride + x * 4;
+        output[index] = (byte)(blue / window);
+        output[index + 1] = (byte)(green / window);
+        output[index + 2] = (byte)(red / window);
+        output[index + 3] = (byte)(alpha / window);
+        int removeY = Math.Min(height - 1, Math.Max(0, y - radius));
+        int addY = Math.Min(height - 1, Math.Max(0, y + radius + 1));
+        int removeIndex = removeY * stride + x * 4;
+        int addIndex = addY * stride + x * 4;
+        blue += horizontal[addIndex] - horizontal[removeIndex];
+        green += horizontal[addIndex + 1] - horizontal[removeIndex + 1];
+        red += horizontal[addIndex + 2] - horizontal[removeIndex + 2];
+        alpha += horizontal[addIndex + 3] - horizontal[removeIndex + 3];
+      }
+    }
+    Marshal.Copy(output, 0, targetData.Scan0, output.Length);
+    source.UnlockBits(sourceData);
+    result.UnlockBits(targetData);
+    return result;
+  }
+}
+"@ -ReferencedAssemblies System.Drawing
 
 [void][DshAlertNative]::SetProcessDPIAware()
 
@@ -118,6 +188,7 @@ $script:popupVisible = $false
 $script:popupTitle = ''
 $script:popupBody = ''
 $script:popupHint = 'Session completed'
+$script:popupBackdrop = $null
 
 function Write-Log([string]$message) {
   try {
@@ -251,6 +322,21 @@ function Set-Overlay([bool]$visible) {
   }
 }
 
+function Get-PopupBackdrop([int]$x, [int]$y, [int]$width, [int]$height) {
+  try {
+    $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($x, $y, 0, 0, [System.Drawing.Size]::new($width, $height))
+    $graphics.Dispose()
+    $blurred = [DshBlur]::Blur($bitmap, [int](8 * $script:scale))
+    $bitmap.Dispose()
+    return $blurred
+  } catch {
+    Write-Log ('backdrop error: ' + $_.Exception.Message)
+    return $null
+  }
+}
+
 # ---------- popup form ----------
 
 $popupForm = New-Object System.Windows.Forms.Form
@@ -277,9 +363,15 @@ $popupForm.Add_Paint({
   $path.AddArc($rect.Right - $diameter, $rect.Bottom - $diameter, $diameter, $diameter, 0, 90)
   $path.AddArc($rect.X, $rect.Bottom - $diameter, $diameter, $diameter, 90, 90)
   $path.CloseFigure()
-  $background = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(244, 32, 33, 36))
-  $graphics.FillPath($background, $path)
-  $border = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(90, 255, 255, 255)), ([float](1.0 * $script:scale))
+  if ($script:popupBackdrop -ne $null) {
+    $graphics.DrawImage($script:popupBackdrop, 0, 0, $script:popupWidth, $script:popupHeight)
+    $tint = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(142, 18, 19, 23))
+    $graphics.FillPath($tint, $path)
+  } else {
+    $background = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(244, 32, 33, 36))
+    $graphics.FillPath($background, $path)
+  }
+  $border = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(125, 255, 255, 255)), ([float](1.1 * $script:scale))
   $graphics.DrawPath($border, $path)
   $accent = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(214, 40, 40))
   $graphics.FillRectangle($accent, [int](16 * $script:scale), [int](22 * $script:scale), [int](4 * $script:scale), [int](60 * $script:scale))
@@ -296,7 +388,15 @@ $popupForm.Add_Paint({
     Write-Log ('popup paint error: ' + $_.Exception.Message + ' | ' + $_.InvocationInfo.PositionMessage + ' | ' + $_.ScriptStackTrace)
   }
 })
-$popupForm.Add_Click({ Open-MainWindow; $popupForm.Hide(); $script:popupVisible = $false })
+$popupForm.Add_Click({
+  Open-MainWindow
+  $popupForm.Hide()
+  $script:popupVisible = $false
+  if ($script:popupBackdrop -ne $null) {
+    $script:popupBackdrop.Dispose()
+    $script:popupBackdrop = $null
+  }
+})
 $popupForm.Show()
 $popupForm.Hide()
 Set-NoActivate $popupForm
@@ -307,6 +407,10 @@ $popupTimer.Add_Tick({
   $popupTimer.Stop()
   $popupForm.Hide()
   $script:popupVisible = $false
+  if ($script:popupBackdrop -ne $null) {
+    $script:popupBackdrop.Dispose()
+    $script:popupBackdrop = $null
+  }
   Show-NextPopup
 })
 
@@ -322,6 +426,11 @@ function Show-NextPopup {
   $y = $area.Bottom - $popupForm.Height - [int](18 * $script:scale)
   $popupForm.Location = New-Object System.Drawing.Point($x, $y)
   Set-RoundedRegion $popupForm ([int](12 * $script:scale))
+  if ($script:popupBackdrop -ne $null) {
+    $script:popupBackdrop.Dispose()
+    $script:popupBackdrop = $null
+  }
+  $script:popupBackdrop = Get-PopupBackdrop $x $y $popupForm.Width $popupForm.Height
   $popupForm.Invalidate()
   $popupForm.Show()
   $popupForm.TopMost = $true

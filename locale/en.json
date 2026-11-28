@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Session completion alerts",
-    "description": "Shows a desktop popup when a conversation task finishes, and draws a small DeepSeek-blue dot at the top-right of the DeepSeek Harness taskbar button while the window is minimized. The dot disappears when the window is restored."
+    "description": "Shows a frosted-glass desktop popup when a conversation task finishes, and draws a small DeepSeek-blue dot at the top-right of the DeepSeek Harness taskbar button while the window is minimized. The dot disappears when the window is restored."
   }
 }

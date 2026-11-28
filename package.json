@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "对话完成提醒：对话任务结束时弹出桌面提示，并在窗口最小化时于底部任务栏的应用图标右上角显示 DeepSeek 主题蓝的小圆点。",
+  "description": "对话完成提醒：对话任务结束时弹出毛玻璃桌面提示，并在窗口最小化时于底部任务栏的应用图标右上角显示 DeepSeek 主题蓝的小圆点。",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
