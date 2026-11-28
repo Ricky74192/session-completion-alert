@@ -1,0 +1,3 @@
+- insert:
+    - id: session-completion-alert
+      name: '@local/session-completion-alert'
